@@ -20,8 +20,15 @@ struct InsightDraft {
 }
 
 enum InsightSource {
-    case gemini, onDevice
-    var label: String { self == .gemini ? "Explained by Gemini" : "Explained by on-device AI" }
+    case gemini(model: String)
+    case onDevice
+
+    var label: String {
+        switch self {
+        case .gemini(let model): "Explained by \(GeminiService.displayName(model))"
+        case .onDevice: "Explained by on-device AI"
+        }
+    }
 }
 
 struct InsightResult {
@@ -62,14 +69,14 @@ enum InsightService {
         var note: String?
         if let key = GeminiKey.current {
             do {
-                try await streamGemini(key: key, word: word, sentence: sentence, senses: senses, onUpdate: onUpdate)
-                return InsightResult(source: .gemini)
+                let model = try await streamGemini(key: key, word: word, sentence: sentence, senses: senses, onUpdate: onUpdate)
+                return InsightResult(source: .gemini(model: model))
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
                 let gemini = error as? GeminiService.GeminiError
                 note = gemini?.isInvalidKey == true ? "Your Gemini key isn't valid, so on-device AI was used."
-                    : gemini?.isRateLimited == true ? "Gemini's free limit is used up for now, so on-device AI was used."
+                    : gemini?.isRateLimited == true ? "\(gemini!.message) On-device AI was used."
                     : "Couldn't reach Gemini, so on-device AI was used."
                 onUpdate(InsightDraft())
             }
@@ -95,13 +102,15 @@ enum InsightService {
 
     @MainActor
     private static func streamGemini(key: String, word: String, sentence: String, senses: [String],
-                                     onUpdate: (InsightDraft) -> Void) async throws {
-        try await GeminiService.stream(apiKey: key, input: prompt(word: word, sentence: sentence, senses: senses),
-                                       system: guidance, schema: schema) { json in
+                                     onUpdate: (InsightDraft) -> Void) async throws -> String {
+        try await GeminiService.streamWithFallback(
+            apiKey: key, models: GeminiService.lookupModels,
+            input: prompt(word: word, sentence: sentence, senses: senses),
+            system: guidance, schema: schema) { json in
             onUpdate(InsightDraft(definition: PartialJSON.string("definition", in: json),
                                   contextualMeaning: PartialJSON.string("contextual_meaning", in: json),
                                   exampleSentence: PartialJSON.string("example_sentence", in: json)))
-        }
+        }.model
     }
 
     // MARK: On-device

@@ -58,11 +58,11 @@ final class WordChat {
         Task {
             do {
                 if let geminiKey {
-                    previousID = try await GeminiService.stream(
-                        apiKey: geminiKey, input: question, system: instructions,
+                    previousID = try await GeminiService.streamWithFallback(
+                        apiKey: geminiKey, models: GeminiService.chatModels, input: question, system: instructions,
                         previousID: previousID, store: true, thinking: "low") { [weak self] text in
                             self?.messages[replyIndex].text = text
-                        }
+                        }.id
                 } else {
                     try await askOnDevice(question, replyIndex: replyIndex)
                 }

@@ -2,20 +2,33 @@ import Foundation
 
 /// Calls Google's Gemini API (Interactions endpoint) with streaming responses.
 enum GeminiService {
-    static let model = "gemini-helium"
+    /// Best quality first; when a model's free quota runs out, the next one is used.
+    /// Free tier: Helium 20 requests/day, 3.5 Flash-Lite 500/day.
+    static let lookupModels = ["gemini-helium", "gemini-3.5-flash-lite"]
+    /// Chat and key checks use the higher-quota model so lookups keep Helium's quota.
+    static let chatModels = ["gemini-3.5-flash-lite"]
+
+    static func displayName(_ model: String) -> String {
+        switch model {
+        case "gemini-helium": "Gemini Helium"
+        case "gemini-3.5-flash-lite": "Gemini 3.5 Flash-Lite"
+        default: model
+        }
+    }
     private static let endpoint = URL(string: "https://generativelanguage.googleapis.com/v1beta/interactions")!
 
     struct GeminiError: LocalizedError {
         let message: String
         var isInvalidKey = false
         var isRateLimited = false
+        var isDailyLimit = false
         var errorDescription: String? { message }
     }
 
     /// Streams the model's text output. `onText` receives the full text so far.
     /// Returns the interaction ID, which a follow-up turn can pass as `previousID`.
     @discardableResult
-    static func stream(apiKey: String, input: String, system: String? = nil, previousID: String? = nil,
+    static func stream(apiKey: String, model: String, input: String, system: String? = nil, previousID: String? = nil,
                        store: Bool = false, thinking: String = "minimal", schema: [String: Any]? = nil,
                        onText: (String) -> Void) async throws -> String? {
         var body: [String: Any] = [
@@ -85,9 +98,50 @@ enum GeminiService {
         return interactionID
     }
 
+    /// Tries each model in order, skipping ones whose free quota is used up.
+    /// Returns the interaction ID and the model that answered.
+    static func streamWithFallback(apiKey: String, models: [String], input: String, system: String? = nil,
+                                   previousID: String? = nil, store: Bool = false, thinking: String = "minimal",
+                                   schema: [String: Any]? = nil,
+                                   onText: (String) -> Void) async throws -> (id: String?, model: String) {
+        var lastError: Error = GeminiError(message: "Gemini's free limit is used up for today.", isRateLimited: true)
+        for model in models where !Quota.isExhausted(model) {
+            do {
+                let id = try await stream(apiKey: apiKey, model: model, input: input, system: system,
+                                          previousID: previousID, store: store, thinking: thinking,
+                                          schema: schema, onText: onText)
+                return (id, model)
+            } catch let error as GeminiError where error.isRateLimited {
+                Quota.markExhausted(model, daily: error.isDailyLimit)
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+
     /// Checks a key with a tiny request.
     static func test(apiKey: String) async throws {
-        try await stream(apiKey: apiKey, input: "Reply with the single word OK.") { _ in }
+        try await stream(apiKey: apiKey, model: chatModels[0], input: "Reply with the single word OK.") { _ in }
+    }
+
+    /// Remembers which models hit their free limit, so Lexi doesn't keep asking them.
+    enum Quota {
+        private static func key(_ model: String) -> String { "gemini.exhaustedUntil.\(model)" }
+
+        static func isExhausted(_ model: String) -> Bool {
+            guard let until = UserDefaults.standard.object(forKey: key(model)) as? Date else { return false }
+            return until > .now
+        }
+
+        static func markExhausted(_ model: String, daily: Bool) {
+            // Daily quotas reset at midnight Pacific time; per-minute ones after a minute.
+            var pacific = Calendar(identifier: .gregorian)
+            pacific.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+            let until = daily
+                ? pacific.nextDate(after: .now, matching: DateComponents(hour: 0, minute: 0), matchingPolicy: .nextTime) ?? .now
+                : Date.now.addingTimeInterval(60)
+            UserDefaults.standard.set(until, forKey: key(model))
+        }
     }
 
     private static func error(from data: Data, status: Int) -> GeminiError {
@@ -101,7 +155,9 @@ enum GeminiService {
             return GeminiError(message: "Your Gemini API key isn't valid. Check it in AI Settings.", isInvalidKey: true)
         }
         if status == 429 {
-            return GeminiError(message: "Gemini's free limit is used up for now.", isRateLimited: true)
+            let daily = message.localizedCaseInsensitiveContains("per day") || message.localizedCaseInsensitiveContains("PerDay")
+            return GeminiError(message: daily ? "Gemini's free limit is used up for today." : "Too many Gemini requests in a minute.",
+                               isRateLimited: true, isDailyLimit: daily)
         }
         return GeminiError(message: message)
     }
