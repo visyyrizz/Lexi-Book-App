@@ -14,6 +14,8 @@ final class LookupModel {
     var isLoadingEntry = true
     var isLoadingInsight = true
     var insightError: String?
+    var insightSource: InsightSource?
+    var insightNote: String?
     private var task: Task<Void, Never>?
 
     init(selection: ScanSelection) {
@@ -33,6 +35,7 @@ final class LookupModel {
         task?.cancel()
         if let newWord { word = TextContext.clean(newWord) }
         entry = nil; aiDefinition = nil; contextualMeaning = nil; exampleSentence = nil; insightError = nil
+        insightSource = nil; insightNote = nil
         isLoadingEntry = true; isLoadingInsight = true
         let word = word, sentence = sentence
         task = Task {
@@ -41,12 +44,13 @@ final class LookupModel {
             self.entry = entry
             isLoadingEntry = false
             do {
-                try await InsightService.stream(word: word, sentence: sentence, senses: entry?.senses ?? []) { draft in
+                let result = try await InsightService.stream(word: word, sentence: sentence, senses: entry?.senses ?? []) { draft in
                     guard !Task.isCancelled else { return }
                     aiDefinition = draft.definition
                     contextualMeaning = draft.contextualMeaning
                     exampleSentence = draft.exampleSentence
                 }
+                if !Task.isCancelled { insightSource = result.source; insightNote = result.note }
             } catch {
                 if Task.isCancelled { return }
                 insightError = error.localizedDescription
@@ -64,6 +68,7 @@ struct LookupSheet: View {
     @State private var model: LookupModel
     @State private var savedTo: String?
     @State private var showNewList = false
+    @State private var showChat = false
 
     private let preferredList: BookList?
 
@@ -91,6 +96,20 @@ struct LookupSheet: View {
                     if let example = model.exampleSentence, !example.isEmpty {
                         InfoCard(title: "Example", text: example, italic: true)
                     }
+                    if !model.isLoading && !model.definition.isEmpty {
+                        Button { showChat = true } label: {
+                            Label("Ask about this word", systemImage: "bubble.left.and.text.bubble.right")
+                                .frame(maxWidth: .infinity, minHeight: 40)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    if let source = model.insightSource {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Label(source.label, systemImage: "sparkles")
+                            if let note = model.insightNote { Text(note) }
+                        }
+                        .font(.caption2).foregroundStyle(.secondary)
+                    }
                 }
                 .padding([.horizontal, .top])
                 .padding(.bottom, 8)
@@ -101,6 +120,11 @@ struct LookupSheet: View {
         .task { model.load() }
         .sheet(isPresented: $showNewList) {
             AddBookSheet { save(to: $0) }
+        }
+        .sheet(isPresented: $showChat) {
+            WordChatView(context: WordChatContext(
+                word: model.word, sentence: model.sentence, definition: model.definition,
+                contextualMeaning: model.contextualMeaning ?? ""))
         }
     }
 

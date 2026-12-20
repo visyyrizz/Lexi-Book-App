@@ -2,6 +2,7 @@ import SwiftUI
 
 struct WordDetailView: View {
     let word: SavedWord
+    @State private var showChat = false
 
     var body: some View {
         ScrollView {
@@ -21,6 +22,11 @@ struct WordDetailView: View {
                 InfoCard(title: "In this sentence", text: word.contextualMeaning, highlight: true)
                 InfoCard(title: "Where you found it", text: word.originalSentence, italic: true)
                 InfoCard(title: "Example", text: word.exampleSentence, italic: true)
+                Button { showChat = true } label: {
+                    Label("Ask about this word", systemImage: "bubble.left.and.text.bubble.right")
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                }
+                .buttonStyle(.bordered)
                 if let book = word.list {
                     Text("Saved from \(book.name) on \(word.savedAt.formatted(date: .abbreviated, time: .omitted))")
                         .font(.footnote).foregroundStyle(.tertiary)
@@ -30,6 +36,11 @@ struct WordDetailView: View {
         }
         .background(Color(.systemGroupedBackground))
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showChat) {
+            WordChatView(context: WordChatContext(
+                word: word.word, sentence: word.originalSentence, definition: word.definition,
+                contextualMeaning: word.contextualMeaning))
+        }
     }
 }
 

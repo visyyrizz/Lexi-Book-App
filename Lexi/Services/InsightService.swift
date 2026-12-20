@@ -4,13 +4,9 @@ import FoundationModels
 /// Fields are generated in this order, so the definition streams in first.
 @Generable
 struct WordInsight {
-    @Guide(description: """
-        A clear, learner-friendly definition of the word in the sense used in the sentence, \
-        in one plain sentence of at most 25 words. Explain the general meaning, not this sentence. \
-        Do not use the word itself or its forms.
-        """)
+    @Guide(description: "A clear, simple definition of the word in the sense used in the sentence, in one or two short sentences. Don't use the word itself.")
     var definition: String
-    @Guide(description: "One or two plain sentences explaining what the word means in the given book sentence, based on its context.")
+    @Guide(description: "One or two plain sentences explaining what the word means in the given book sentence.")
     var contextualMeaning: String
     @Guide(description: "A new, natural everyday sentence using the word in the same sense. Must differ from the book sentence.")
     var exampleSentence: String
@@ -23,51 +19,121 @@ struct InsightDraft {
     var exampleSentence: String?
 }
 
+enum InsightSource {
+    case gemini, onDevice
+    var label: String { self == .gemini ? "Explained by Gemini" : "Explained by on-device AI" }
+}
+
+struct InsightResult {
+    var source: InsightSource
+    /// Why Gemini wasn't used, when a key is set but the request failed.
+    var note: String?
+}
+
+/// Writes the definition, contextual meaning and example. Uses Gemini when an API key
+/// is saved, otherwise (or if Gemini fails) Apple's on-device model.
 enum InsightService {
-    enum InsightError: LocalizedError {
-        case unavailable(String)
-        var errorDescription: String? {
-            if case .unavailable(let m) = self { return m }
-            return nil
+    struct InsightError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    static let guidance = """
+        You help a reader understand unfamiliar English words they meet in books. \
+        Explain like a friendly, knowledgeable teacher: clear everyday words, no jargon, no circular definitions. \
+        Choose the sense that fits the reader's sentence, including modern or specialised senses \
+        (for example legal, medical, academic or business meanings). \
+        The dictionary senses are only hints: they may be incomplete or outdated, so rely on your own knowledge when they don't fit.
+        """
+
+    static func prompt(word: String, sentence: String, senses: [String]) -> String {
+        let senseText = senses.isEmpty ? "(none available)" : senses.map { "- \($0)" }.joined(separator: "\n")
+        return """
+            Word: \(word)
+            Sentence from the book: \(sentence.isEmpty ? "(none given; explain the most common meaning)" : sentence)
+            Dictionary senses (hints):
+            \(senseText)
+            """
+    }
+
+    @MainActor
+    static func stream(word: String, sentence: String, senses: [String],
+                       onUpdate: (InsightDraft) -> Void) async throws -> InsightResult {
+        var note: String?
+        if let key = GeminiKey.current {
+            do {
+                try await streamGemini(key: key, word: word, sentence: sentence, senses: senses, onUpdate: onUpdate)
+                return InsightResult(source: .gemini)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                let gemini = error as? GeminiService.GeminiError
+                note = gemini?.isInvalidKey == true ? "Your Gemini key isn't valid, so on-device AI was used."
+                    : gemini?.isRateLimited == true ? "Gemini's free limit is used up for now, so on-device AI was used."
+                    : "Couldn't reach Gemini, so on-device AI was used."
+                onUpdate(InsightDraft())
+            }
+        }
+        try await streamOnDevice(word: word, sentence: sentence, senses: senses, onUpdate: onUpdate)
+        return InsightResult(source: .onDevice, note: note)
+    }
+
+    // MARK: Gemini
+
+    private static let schema: [String: Any] = [
+        "type": "object",
+        "properties": [
+            "definition": ["type": "string", "description":
+                "A clear definition of the word in the sense used in the sentence, in one or two short sentences (max 35 words) that a teenager would understand. Don't use the word itself."],
+            "contextual_meaning": ["type": "string", "description":
+                "One or two sentences explaining what the word means in this exact book sentence. If no sentence was given, briefly say when people typically use the word."],
+            "example_sentence": ["type": "string", "description":
+                "A new, natural everyday sentence using the word in the same sense, different from the book sentence."],
+        ],
+        "required": ["definition", "contextual_meaning", "example_sentence"],
+    ]
+
+    @MainActor
+    private static func streamGemini(key: String, word: String, sentence: String, senses: [String],
+                                     onUpdate: (InsightDraft) -> Void) async throws {
+        try await GeminiService.stream(apiKey: key, input: prompt(word: word, sentence: sentence, senses: senses),
+                                       system: guidance, schema: schema) { json in
+            onUpdate(InsightDraft(definition: PartialJSON.string("definition", in: json),
+                                  contextualMeaning: PartialJSON.string("contextual_meaning", in: json),
+                                  exampleSentence: PartialJSON.string("example_sentence", in: json)))
         }
     }
 
-    /// Streams the insight, calling `onUpdate` as each field fills in.
+    // MARK: On-device
+
     @MainActor
-    static func stream(word: String, sentence: String, senses: [String],
-                       onUpdate: (InsightDraft) -> Void) async throws {
+    private static func streamOnDevice(word: String, sentence: String, senses: [String],
+                                       onUpdate: (InsightDraft) -> Void) async throws {
         switch SystemLanguageModel.default.availability {
         case .available:
             break
         case .unavailable(let reason):
             switch reason {
             case .appleIntelligenceNotEnabled:
-                throw InsightError.unavailable("Turn on Apple Intelligence in Settings to get clear definitions and contextual meanings.")
+                throw InsightError(message: "Turn on Apple Intelligence, or add a Gemini key in AI Settings, for clearer explanations.")
             case .modelNotReady:
-                throw InsightError.unavailable("The on-device model is still downloading. Try again soon.")
+                throw InsightError(message: "The on-device model is still downloading. Try again soon.")
             default:
-                throw InsightError.unavailable("The on-device model isn't available on this device.")
+                throw InsightError(message: "On-device AI isn't available. Add a Gemini key in AI Settings.")
             }
         }
-
-        let session = LanguageModelSession(instructions: """
-            You help a reader understand unfamiliar words in physical books. \
-            Write like a good learner's dictionary: simple everyday words, short and precise. \
-            Pick the sense of the word that fits the sentence. \
-            When dictionary senses are given, treat them as the facts and don't invent other meanings.
-            """)
-        let senseText = senses.isEmpty ? "(none available)" : senses.map { "- \($0)" }.joined(separator: "\n")
-        let prompt = """
-            Word: \(word)
-            Sentence from the book: \(sentence.isEmpty ? "(none given; use the most common sense of the word)" : sentence)
-            Dictionary senses:
-            \(senseText)
-            """
-        for try await snapshot in session.streamResponse(to: prompt, generating: WordInsight.self) {
-            let partial = snapshot.content
-            onUpdate(InsightDraft(definition: partial.definition,
-                                  contextualMeaning: partial.contextualMeaning,
-                                  exampleSentence: partial.exampleSentence))
+        let session = LanguageModelSession(instructions: guidance)
+        do {
+            for try await snapshot in session.streamResponse(to: prompt(word: word, sentence: sentence, senses: senses),
+                                                             generating: WordInsight.self) {
+                let partial = snapshot.content
+                onUpdate(InsightDraft(definition: partial.definition,
+                                      contextualMeaning: partial.contextualMeaning,
+                                      exampleSentence: partial.exampleSentence))
+            }
+        } catch is LanguageModelSession.GenerationError {
+            // Includes the on-device safety filter refusing harmless words.
+            throw InsightError(message: "The on-device AI couldn't explain this word. Showing the dictionary definition.")
         }
     }
 }

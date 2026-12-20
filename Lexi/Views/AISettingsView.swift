@@ -1,0 +1,105 @@
+import SwiftUI
+
+struct AISettingsView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var keyInput = ""
+    @State private var hasKey = GeminiKey.current != nil
+    @State private var isTesting = false
+    @State private var status: (text: String, ok: Bool)?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack(spacing: 12) {
+                        Image(systemName: hasKey ? "sparkles" : "iphone")
+                            .font(.title3).foregroundStyle(.orange)
+                            .frame(width: 36, height: 36)
+                            .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(hasKey ? "Using Gemini" : "Using on-device AI").font(.headline)
+                            Text(hasKey ? "Falls back to on-device AI when offline."
+                                        : "Add a Gemini key for clearer explanations.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                Section {
+                    SecureField(hasKey ? "Paste a new key to replace it" : "Paste your API key", text: $keyInput)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button {
+                        Task { await saveKey() }
+                    } label: {
+                        HStack {
+                            Text("Save and Test")
+                            if isTesting { Spacer(); ProgressView() }
+                        }
+                    }
+                    .disabled(keyInput.trimmingCharacters(in: .whitespaces).isEmpty || isTesting)
+                    if let status {
+                        Label(status.text, systemImage: status.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(status.ok ? .green : .red)
+                    }
+                } header: {
+                    Text("Gemini API key")
+                } footer: {
+                    Text("Your key is stored in the iPhone Keychain and never leaves this device except to call Google's Gemini API.")
+                }
+
+                Section {
+                    Link(destination: URL(string: "https://aistudio.google.com/api-keys")!) {
+                        Label("Get a free key from Google AI Studio", systemImage: "key.fill")
+                    }
+                } footer: {
+                    Text("Sign in with your Google account, tap Create API key, copy it, and paste it above.")
+                }
+
+                Section("How Lexi uses Gemini") {
+                    Text("When you look up a word, Lexi sends the word, its sentence from your book, and dictionary hints to Gemini (\(GeminiService.model)). Follow-up questions are sent too.")
+                    Text("On Google's free tier, Google may use these requests to improve its products. Nothing else from your library is sent.")
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+
+                if hasKey {
+                    Section {
+                        Button("Remove Key", role: .destructive) {
+                            GeminiKey.save(nil)
+                            hasKey = false
+                            status = nil
+                        }
+                    }
+                }
+            }
+            .navigationTitle("AI Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+    }
+
+    private func saveKey() async {
+        let key = keyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        isTesting = true
+        defer { isTesting = false }
+        do {
+            try await GeminiService.test(apiKey: key)
+            GeminiKey.save(key)
+            hasKey = true
+            keyInput = ""
+            status = ("Key works. Lexi will now use Gemini.", true)
+        } catch let error as GeminiService.GeminiError where error.isInvalidKey {
+            status = (error.message, false)
+        } catch {
+            // Saved anyway: the key may be fine and the network just unavailable.
+            GeminiKey.save(key)
+            hasKey = true
+            keyInput = ""
+            status = ("Saved, but couldn't reach Gemini: \(error.localizedDescription)", false)
+        }
+    }
+}

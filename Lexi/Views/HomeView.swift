@@ -10,6 +10,7 @@ struct HomeView: View {
     @State private var pendingDelete: BookList?
     @State private var showManualEntry = false
     @State private var exportFile: VocabularyFile?
+    @State private var showSettings = false
 
     private let columns = [GridItem(.adaptive(minimum: 100, maximum: 150), spacing: 18, alignment: .top)]
 
@@ -45,7 +46,8 @@ struct HomeView: View {
             .navigationTitle("My Books")
             .navigationDestination(for: BookList.self) { ListDetailView(list: $0) }
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    Button("AI Settings", systemImage: "gearshape") { showSettings = true }
                     Button("Export PDF", systemImage: "square.and.arrow.up") {
                         exportFile = VocabularyFile(books: lists.reversed(), name: VocabularyFile.filename("Lexi Vocabulary"))
                     }
@@ -81,6 +83,7 @@ struct HomeView: View {
                 .padding(.bottom, 8)
             }
             .sheet(isPresented: $showManualEntry) { ManualEntrySheet() }
+            .sheet(isPresented: $showSettings) { AISettingsView() }
             .vocabularyExporter($exportFile)
             .sheet(isPresented: $showAddBook) { AddBookSheet() }
             .sheet(item: $editing) { AddBookSheet(book: $0) }
