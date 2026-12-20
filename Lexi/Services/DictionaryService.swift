@@ -46,7 +46,7 @@ enum DictionaryService {
 
     private static func fetch(_ word: String) async -> DictionaryEntry? {
         guard let encoded = word.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
-              let url = URL(string: "https://api.dictionaryapi.dev/v2/entries/en/\(encoded)") else { return nil }
+              let url = URL(string: "https://api.dictionaryapi.dev/api/v2/entries/en/\(encoded)") else { return nil }
         guard let (data, response) = try? await URLSession.shared.data(from: url),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let raws = try? JSONDecoder().decode([Raw].self, from: data),

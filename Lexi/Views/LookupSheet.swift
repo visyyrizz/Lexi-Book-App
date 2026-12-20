@@ -7,7 +7,10 @@ final class LookupModel {
     var word: String
     let sentence: String
     var entry: DictionaryEntry?
-    var insight: WordInsight?
+    /// Streamed from the on-device model.
+    var aiDefinition: String?
+    var contextualMeaning: String?
+    var exampleSentence: String?
     var isLoadingEntry = true
     var isLoadingInsight = true
     var insightError: String?
@@ -18,14 +21,18 @@ final class LookupModel {
         sentence = selection.sentence
     }
 
-    var definition: String { entry?.definition ?? insight?.simpleDefinition ?? "" }
+    /// The AI-written definition, falling back to the dictionary's wording.
+    var definition: String {
+        if let aiDefinition, !aiDefinition.isEmpty { return aiDefinition }
+        return entry?.definition ?? ""
+    }
     var isLoading: Bool { isLoadingEntry || isLoadingInsight }
-    var canSave: Bool { !isLoading && (!definition.isEmpty || insight != nil) }
+    var canSave: Bool { !isLoading && !definition.isEmpty }
 
     func load(_ newWord: String? = nil) {
         task?.cancel()
         if let newWord { word = TextContext.clean(newWord) }
-        entry = nil; insight = nil; insightError = nil
+        entry = nil; aiDefinition = nil; contextualMeaning = nil; exampleSentence = nil; insightError = nil
         isLoadingEntry = true; isLoadingInsight = true
         let word = word, sentence = sentence
         task = Task {
@@ -34,15 +41,17 @@ final class LookupModel {
             self.entry = entry
             isLoadingEntry = false
             do {
-                let insight = try await InsightService.generate(word: word, sentence: sentence,
-                                                                senses: entry?.senses ?? [])
-                if Task.isCancelled { return }
-                self.insight = insight
+                try await InsightService.stream(word: word, sentence: sentence, senses: entry?.senses ?? []) { draft in
+                    guard !Task.isCancelled else { return }
+                    aiDefinition = draft.definition
+                    contextualMeaning = draft.contextualMeaning
+                    exampleSentence = draft.exampleSentence
+                }
             } catch {
                 if Task.isCancelled { return }
                 insightError = error.localizedDescription
             }
-            isLoadingInsight = false
+            if !Task.isCancelled { isLoadingInsight = false }
         }
     }
 }
@@ -74,25 +83,12 @@ struct LookupSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     header
-                    if model.isLoadingEntry {
-                        ProgressView().frame(maxWidth: .infinity, alignment: .leading)
-                    } else if !model.definition.isEmpty {
-                        InfoCard(title: model.entry?.partOfSpeech ?? "Meaning", text: model.definition)
-                    } else if model.entry == nil && !model.isLoadingInsight {
-                        Text(hasSentence ? "No dictionary entry found. Tap a different word below if the scan picked the wrong one."
-                                         : "No dictionary entry found. Check the spelling and try again.")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    }
+                    meaningSection
                     if hasSentence {
                         contextCard
                         sentenceCard
-                    } else if model.isLoadingInsight {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                            Text("Writing an example…").foregroundStyle(.secondary)
-                        }
                     }
-                    if let example = model.insight?.exampleSentence {
+                    if let example = model.exampleSentence, !example.isEmpty {
                         InfoCard(title: "Example", text: example, italic: true)
                     }
                 }
@@ -121,19 +117,45 @@ struct LookupSheet: View {
         }
     }
 
-    @ViewBuilder private var contextCard: some View {
-        if let meaning = model.insight?.contextualMeaning {
-            InfoCard(title: "In this sentence", text: meaning, highlight: true)
-        } else if model.isLoadingInsight {
-            HStack(spacing: 8) {
-                ProgressView()
-                Text("Reading the sentence…").foregroundStyle(.secondary)
+    @ViewBuilder private var meaningSection: some View {
+        let title = model.entry?.partOfSpeech ?? "Meaning"
+        if model.isLoadingEntry {
+            LoadingRow(text: "Looking up “\(model.word)”…")
+        } else if let ai = model.aiDefinition, !ai.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                InfoCard(title: title, text: ai)
+                if let dictionary = model.entry?.definition {
+                    DisclosureGroup {
+                        Text(dictionary)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 4)
+                    } label: {
+                        Text("Dictionary definition").font(.footnote.weight(.medium))
+                    }
+                    .padding(.horizontal, 4)
+                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding()
-            .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
-        } else if let error = model.insightError {
+        } else if model.isLoadingInsight {
+            LoadingRow(text: "Writing a clear definition…")
+        } else if let dictionary = model.entry?.definition {
+            InfoCard(title: title, text: dictionary)
+        } else {
+            Text(hasSentence ? "No dictionary entry found. Tap a different word below if the scan picked the wrong one."
+                             : "No dictionary entry found. Check the spelling and try again.")
+                .font(.subheadline).foregroundStyle(.secondary)
+        }
+        if let error = model.insightError {
             Text(error).font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var contextCard: some View {
+        if let meaning = model.contextualMeaning, !meaning.isEmpty {
+            InfoCard(title: "In this sentence", text: meaning, highlight: true)
+        } else if model.isLoadingInsight && model.insightError == nil {
+            LoadingRow(text: "Reading the sentence…", highlight: true)
         }
     }
 
@@ -213,9 +235,9 @@ struct LookupSheet: View {
             definition: model.definition,
             phonetic: model.entry?.phonetic ?? "",
             audioURL: model.entry?.audioURL?.absoluteString ?? "",
-            contextualMeaning: hasSentence ? model.insight?.contextualMeaning ?? "" : "",
+            contextualMeaning: hasSentence ? model.contextualMeaning ?? "" : "",
             originalSentence: model.sentence,
-            exampleSentence: model.insight?.exampleSentence ?? "")
+            exampleSentence: model.exampleSentence ?? "")
         saved.list = list
         context.insert(saved)
         lastListID = list.id.uuidString
@@ -225,5 +247,21 @@ struct LookupSheet: View {
             try? await Task.sleep(for: .seconds(0.9))
             dismiss()
         }
+    }
+}
+
+private struct LoadingRow: View {
+    let text: String
+    var highlight = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ProgressView()
+            Text(text).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding()
+        .background(highlight ? Color.orange.opacity(0.1) : Color(.secondarySystemGroupedBackground),
+                    in: RoundedRectangle(cornerRadius: 14))
     }
 }
