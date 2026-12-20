@@ -1,0 +1,25 @@
+name: Lexi
+options:
+  bundleIdPrefix: com.vismay
+  deploymentTarget:
+    iOS: "26.0"
+targets:
+  Lexi:
+    type: application
+    platform: iOS
+    sources: [Lexi]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.vismay.lexi077
+        DEVELOPMENT_TEAM: Q64YHCW82Q
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: YES
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        INFOPLIST_KEY_CFBundleDisplayName: Lexi
+        INFOPLIST_KEY_NSCameraUsageDescription: Lexi uses the camera to read words from your book pages.
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
