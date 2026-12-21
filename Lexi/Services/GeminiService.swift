@@ -149,13 +149,15 @@ enum GeminiService {
             return until > .now
         }
 
-        static func markExhausted(_ model: String, daily: Bool) {
-            // Daily quotas reset at midnight Pacific time; per-minute ones after a minute.
+        /// Daily free quotas reset at midnight Pacific time.
+        static var nextReset: Date {
             var pacific = Calendar(identifier: .gregorian)
             pacific.timeZone = TimeZone(identifier: "America/Los_Angeles")!
-            let until = daily
-                ? pacific.nextDate(after: .now, matching: DateComponents(hour: 0, minute: 0), matchingPolicy: .nextTime) ?? .now
-                : Date.now.addingTimeInterval(60)
+            return pacific.nextDate(after: .now, matching: DateComponents(hour: 0, minute: 0), matchingPolicy: .nextTime) ?? .now
+        }
+
+        static func markExhausted(_ model: String, daily: Bool) {
+            let until = daily ? nextReset : Date.now.addingTimeInterval(60)
             UserDefaults.standard.set(until, forKey: key(model))
         }
     }

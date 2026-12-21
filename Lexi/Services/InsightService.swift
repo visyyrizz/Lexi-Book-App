@@ -35,6 +35,41 @@ struct InsightResult {
     var source: InsightSource
     /// Why Gemini wasn't used, when a key is set but the request failed.
     var note: String?
+    /// Set when this lookup used a different model than the previous one.
+    var switchNotice: String?
+}
+
+/// Remembers which model answered the last lookup, and describes changes.
+enum ModelTracker {
+    static let onDevice = "on-device"
+    private static let key = "ai.lastLookupModel"
+
+    static var current: String? { UserDefaults.standard.string(forKey: key) }
+
+    static func displayName(_ id: String) -> String {
+        id == onDevice ? "On-device AI" : GeminiService.displayName(id)
+    }
+
+    /// Records the model used and returns a message if it changed.
+    static func record(_ id: String, onDeviceReason: String? = nil) -> String? {
+        let previous = current
+        UserDefaults.standard.set(id, forKey: key)
+        guard let previous, previous != id else { return nil }
+        let name = displayName(id)
+        if id == onDevice {
+            return "Switched to on-device AI. \(onDeviceReason ?? "")".trimmingCharacters(in: .whitespaces)
+        }
+        if previous == onDevice { return "Switched back to \(name)." }
+        let order = GeminiService.lookupModels.map(\.id)
+        let wentDown = (order.firstIndex(of: id) ?? 0) > (order.firstIndex(of: previous) ?? 0)
+        return wentDown
+            ? "Switched to \(name). \(displayName(previous)) reached its free daily limit."
+            : "Switched back to \(name). Free limits have reset."
+    }
+
+    static var resetTime: String {
+        GeminiService.Quota.nextReset.formatted(date: .omitted, time: .shortened)
+    }
 }
 
 /// Writes the definition, contextual meaning and example. Uses Gemini when an API key
@@ -67,22 +102,26 @@ enum InsightService {
     static func stream(word: String, sentence: String, senses: [String],
                        onUpdate: (InsightDraft) -> Void) async throws -> InsightResult {
         var note: String?
+        var notice: String?
         if let key = GeminiKey.current {
             do {
                 let model = try await streamGemini(key: key, word: word, sentence: sentence, senses: senses, onUpdate: onUpdate)
-                return InsightResult(source: .gemini(model: model))
+                return InsightResult(source: .gemini(model: model), switchNotice: ModelTracker.record(model))
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
                 let gemini = error as? GeminiService.GeminiError
-                note = gemini?.isInvalidKey == true ? "Your Gemini key isn't valid, so on-device AI was used."
-                    : gemini?.isRateLimited == true ? "\(gemini!.message) On-device AI was used."
-                    : "Couldn't reach Gemini, so on-device AI was used."
+                let reason = gemini?.isInvalidKey == true ? "Your Gemini key isn't valid."
+                    : gemini?.isDailyLimit == true ? "Gemini's free limits are used up until \(ModelTracker.resetTime)."
+                    : gemini?.isRateLimited == true ? "Too many Gemini requests this minute."
+                    : "Couldn't reach Gemini."
+                note = "\(reason) On-device AI was used."
+                notice = ModelTracker.record(ModelTracker.onDevice, onDeviceReason: reason)
                 onUpdate(InsightDraft())
             }
         }
         try await streamOnDevice(word: word, sentence: sentence, senses: senses, onUpdate: onUpdate)
-        return InsightResult(source: .onDevice, note: note)
+        return InsightResult(source: .onDevice, note: notice == nil ? note : nil, switchNotice: notice)
     }
 
     // MARK: Gemini

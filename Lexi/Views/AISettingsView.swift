@@ -21,6 +21,10 @@ struct AISettingsView: View {
                             Text(hasKey ? "Falls back to on-device AI when offline."
                                         : "Add a Gemini key for clearer explanations.")
                                 .font(.caption).foregroundStyle(.secondary)
+                            if hasKey, let current = ModelTracker.current {
+                                Text("Last lookup: \(ModelTracker.displayName(current)) · limits reset at \(ModelTracker.resetTime)")
+                                    .font(.caption).foregroundStyle(.orange)
+                            }
                         }
                     }
                 }

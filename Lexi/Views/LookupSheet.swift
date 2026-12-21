@@ -16,6 +16,7 @@ final class LookupModel {
     var insightError: String?
     var insightSource: InsightSource?
     var insightNote: String?
+    var switchNotice: String?
     private var task: Task<Void, Never>?
 
     init(selection: ScanSelection) {
@@ -35,7 +36,7 @@ final class LookupModel {
         task?.cancel()
         if let newWord { word = TextContext.clean(newWord) }
         entry = nil; aiDefinition = nil; contextualMeaning = nil; exampleSentence = nil; insightError = nil
-        insightSource = nil; insightNote = nil
+        insightSource = nil; insightNote = nil; switchNotice = nil
         isLoadingEntry = true; isLoadingInsight = true
         let word = word, sentence = sentence
         task = Task {
@@ -50,7 +51,11 @@ final class LookupModel {
                     contextualMeaning = draft.contextualMeaning
                     exampleSentence = draft.exampleSentence
                 }
-                if !Task.isCancelled { insightSource = result.source; insightNote = result.note }
+                if !Task.isCancelled {
+                    insightSource = result.source
+                    insightNote = result.note
+                    withAnimation(.spring(duration: 0.35)) { switchNotice = result.switchNotice }
+                }
             } catch {
                 if Task.isCancelled { return }
                 insightError = error.localizedDescription
@@ -87,6 +92,15 @@ struct LookupSheet: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    if let notice = model.switchNotice {
+                        Label(notice, systemImage: "arrow.triangle.2.circlepath")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(.orange)
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                    }
                     header
                     meaningSection
                     if hasSentence {
