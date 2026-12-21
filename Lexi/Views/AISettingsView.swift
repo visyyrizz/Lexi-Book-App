@@ -59,7 +59,7 @@ struct AISettingsView: View {
 
                 Section("How Lexi uses Gemini") {
                     Text("When you look up a word, Lexi sends the word, its sentence from your book, and dictionary hints to Gemini. Follow-up questions are sent too.")
-                    Text("Lookups use Gemini Helium (20 free a day), then Gemini 3.5 Flash-Lite (500 free a day), then on-device AI. Chat uses Flash-Lite.")
+                    Text("Lookups start with the best free model (Gemini Helium) and move to the next one each time a free daily limit is reached, about 1,100 lookups a day in total, then on-device AI. Chat uses the Flash-Lite models.")
                     Text("On Google's free tier, Google may use these requests to improve its products. Nothing else from your library is sent.")
                 }
                 .font(.footnote)

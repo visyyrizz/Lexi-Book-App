@@ -2,18 +2,29 @@ import Foundation
 
 /// Calls Google's Gemini API (Interactions endpoint) with streaming responses.
 enum GeminiService {
-    /// Best quality first; when a model's free quota runs out, the next one is used.
-    /// Free tier: Helium 20 requests/day, 3.5 Flash-Lite 500/day.
-    static let lookupModels = ["gemini-helium", "gemini-3.5-flash-lite"]
-    /// Chat and key checks use the higher-quota model so lookups keep Helium's quota.
-    static let chatModels = ["gemini-3.5-flash-lite"]
+    struct Model {
+        let id: String
+        let name: String
+        /// Fastest thinking level the model accepts (Hydrogen and 3.8 Flash don't support "minimal").
+        let fastThinking: String
+    }
 
-    static func displayName(_ model: String) -> String {
-        switch model {
-        case "gemini-helium": "Gemini Helium"
-        case "gemini-3.5-flash-lite": "Gemini 3.5 Flash-Lite"
-        default: model
-        }
+    /// Free-tier text models from best to lowest quality (per Google's upgrade guide).
+    /// When one model's free quota runs out, the next is used. Free limits per day in comments.
+    static let lookupModels: [Model] = [
+        Model(id: "gemini-helium", name: "Gemini Helium", fastThinking: "minimal"),               // 20
+        Model(id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", fastThinking: "low"),           // 20
+        Model(id: "gemini-3.8-flash", name: "Gemini 3.8 Flash", fastThinking: "low"),             // 20
+        Model(id: "gemini-3.6-flash", name: "Gemini 3.6 Flash", fastThinking: "minimal"),         // 20
+        Model(id: "gemini-3-flash-preview", name: "Gemini 3 Flash", fastThinking: "minimal"),     // 20
+        Model(id: "gemini-3.5-flash-lite", name: "Gemini 3.5 Flash-Lite", fastThinking: "minimal"), // 500
+        Model(id: "gemini-3.1-flash-lite", name: "Gemini 3.1 Flash-Lite", fastThinking: "minimal"), // 500
+    ]
+    /// Chat and key checks use the high-quota models so lookups keep the best models' quota.
+    static let chatModels: [Model] = Array(lookupModels.suffix(2))
+
+    static func displayName(_ id: String) -> String {
+        lookupModels.first { $0.id == id }?.name ?? id
     }
     private static let endpoint = URL(string: "https://generativelanguage.googleapis.com/v1beta/interactions")!
 
@@ -22,6 +33,8 @@ enum GeminiService {
         var isInvalidKey = false
         var isRateLimited = false
         var isDailyLimit = false
+        /// The model doesn't exist (anymore) for this key, e.g. a retired preview.
+        var isModelUnavailable = false
         var errorDescription: String? { message }
     }
 
@@ -100,19 +113,22 @@ enum GeminiService {
 
     /// Tries each model in order, skipping ones whose free quota is used up.
     /// Returns the interaction ID and the model that answered.
-    static func streamWithFallback(apiKey: String, models: [String], input: String, system: String? = nil,
-                                   previousID: String? = nil, store: Bool = false, thinking: String = "minimal",
+    /// `thinking` nil means each model's fastest level.
+    static func streamWithFallback(apiKey: String, models: [Model], input: String, system: String? = nil,
+                                   previousID: String? = nil, store: Bool = false, thinking: String? = nil,
                                    schema: [String: Any]? = nil,
                                    onText: (String) -> Void) async throws -> (id: String?, model: String) {
-        var lastError: Error = GeminiError(message: "Gemini's free limit is used up for today.", isRateLimited: true)
-        for model in models where !Quota.isExhausted(model) {
+        var lastError: Error = GeminiError(message: "Gemini's free limit is used up for today.",
+                                           isRateLimited: true, isDailyLimit: true)
+        for model in models where !Quota.isExhausted(model.id) {
             do {
-                let id = try await stream(apiKey: apiKey, model: model, input: input, system: system,
-                                          previousID: previousID, store: store, thinking: thinking,
+                let id = try await stream(apiKey: apiKey, model: model.id, input: input, system: system,
+                                          previousID: previousID, store: store,
+                                          thinking: thinking ?? model.fastThinking,
                                           schema: schema, onText: onText)
-                return (id, model)
-            } catch let error as GeminiError where error.isRateLimited {
-                Quota.markExhausted(model, daily: error.isDailyLimit)
+                return (id, model.id)
+            } catch let error as GeminiError where error.isRateLimited || error.isModelUnavailable {
+                Quota.markExhausted(model.id, daily: error.isDailyLimit || error.isModelUnavailable)
                 lastError = error
             }
         }
@@ -121,7 +137,7 @@ enum GeminiService {
 
     /// Checks a key with a tiny request.
     static func test(apiKey: String) async throws {
-        try await stream(apiKey: apiKey, model: chatModels[0], input: "Reply with the single word OK.") { _ in }
+        try await streamWithFallback(apiKey: apiKey, models: chatModels, input: "Reply with the single word OK.") { _ in }
     }
 
     /// Remembers which models hit their free limit, so Lexi doesn't keep asking them.
@@ -153,6 +169,10 @@ enum GeminiService {
             && (status == 400 || status == 401 || status == 403)
         if invalidKey {
             return GeminiError(message: "Your Gemini API key isn't valid. Check it in AI Settings.", isInvalidKey: true)
+        }
+        if status == 404 || message.localizedCaseInsensitiveContains("not found")
+            || message.localizedCaseInsensitiveContains("is not supported") {
+            return GeminiError(message: message, isModelUnavailable: true)
         }
         if status == 429 {
             let daily = message.localizedCaseInsensitiveContains("per day") || message.localizedCaseInsensitiveContains("PerDay")

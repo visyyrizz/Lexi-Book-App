@@ -50,7 +50,7 @@ The key is stored in the iPhone Keychain and is never part of the source code. L
 | Camera | AVFoundation |
 | Text recognition | Vision |
 | Word and sentence detection | NaturalLanguage |
-| Explanations and chat | Gemini API (Helium, then 3.5 Flash-Lite when the free quota runs out), with Apple Foundation Models as on-device fallback |
+| Explanations and chat | Gemini API, moving through the free-tier models from best to lowest as each daily quota runs out, with Apple Foundation Models as on-device fallback |
 | Dictionary and pronunciation audio | [Free Dictionary API](https://dictionaryapi.dev) |
 | Book covers | [Open Library](https://openlibrary.org) |
 | PDF export | UIKit PDF renderer |
