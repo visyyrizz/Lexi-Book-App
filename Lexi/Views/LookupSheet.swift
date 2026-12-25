@@ -95,6 +95,9 @@ struct LookupSheet: View {
 
     private var hasSentence: Bool { !model.sentence.isEmpty }
 
+    /// The saved copy of this word in `list`, if any.
+    private func existing(in list: BookList?) -> SavedWord? { list?.savedWord(matching: model.word) }
+
     private var defaultList: BookList? {
         preferredList ?? lists.first { $0.id.uuidString == lastListID } ?? lists.first
     }
@@ -254,7 +257,9 @@ struct LookupSheet: View {
                     if let list = defaultList { save(to: list) } else { showNewList = true }
                 } label: {
                     Group {
-                        if model.canSave {
+                        if model.canSave, let list = defaultList, existing(in: list) != nil {
+                            Label("Already saved in \(list.name)", systemImage: "checkmark.circle")
+                        } else if model.canSave {
                             Label(defaultList.map { "Save to \($0.name)" } ?? "Save to a new book",
                                   systemImage: "plus.circle.fill")
                         } else {
@@ -266,11 +271,15 @@ struct LookupSheet: View {
                     .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(!model.canSave)
+                .disabled(!model.canSave || existing(in: defaultList) != nil)
 
                 Menu {
                     ForEach(lists) { list in
-                        Button(list.name) { save(to: list) }
+                        if existing(in: list) != nil {
+                            Button("\(list.name) (already saved)", systemImage: "checkmark") {}.disabled(true)
+                        } else {
+                            Button(list.name) { save(to: list) }
+                        }
                     }
                     Button("New Book…", systemImage: "plus") { showNewList = true }
                 } label: {
@@ -286,6 +295,7 @@ struct LookupSheet: View {
     }
 
     private func save(to list: BookList) {
+        guard existing(in: list) == nil else { return }  // never add the same word twice to a book
         let saved = SavedWord(
             word: model.word,
             partOfSpeech: model.entry?.partOfSpeech ?? "",

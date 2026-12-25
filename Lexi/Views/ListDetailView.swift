@@ -8,6 +8,7 @@ struct ListDetailView: View {
     @State private var editing = false
     @State private var addingWord = false
     @State private var exportFile: VocabularyFile?
+    @State private var confirmDuplicates = false
 
     private var words: [SavedWord] {
         let sorted = list.words.sorted { $0.savedAt > $1.savedAt }
@@ -61,8 +62,22 @@ struct ListDetailView: View {
                         exportFile = VocabularyFile(books: [list], name: VocabularyFile.filename(list.name))
                     }
                     .disabled(list.words.isEmpty)
+                    if list.duplicateCount > 0 {
+                        Button("Remove Duplicates (\(list.duplicateCount))", systemImage: "square.on.square.dashed") {
+                            confirmDuplicates = true
+                        }
+                    }
                 }
             }
+        }
+        .confirmationDialog("Remove \(list.duplicateCount) duplicate \(list.duplicateCount == 1 ? "entry" : "entries")?",
+                            isPresented: $confirmDuplicates, titleVisibility: .visible) {
+            Button("Remove Duplicates", role: .destructive) {
+                for group in list.duplicateGroups { group.dropFirst().forEach { context.delete($0) } }
+                try? context.save()
+            }
+        } message: {
+            Text("Each repeated word stays once. Lexi keeps the copy with the most revision progress.")
         }
         .sheet(isPresented: $editing) { AddBookSheet(book: list) }
         .sheet(isPresented: $addingWord) { ManualEntrySheet(preferredList: list) }
