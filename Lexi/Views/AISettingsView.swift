@@ -2,6 +2,7 @@ import SwiftUI
 
 struct AISettingsView: View {
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(GeminiService.preferSpeedKey) private var preferSpeed = true
     @State private var keyInput = ""
     @State private var hasKey = GeminiKey.current != nil
     @State private var isTesting = false
@@ -54,6 +55,14 @@ struct AISettingsView: View {
                 }
 
                 Section {
+                    Toggle("Prefer faster answers", isOn: $preferSpeed)
+                } footer: {
+                    Text(preferSpeed
+                         ? "Starts with Gemini Flash-Lite, the fastest models. Turn off to start with Gemini Helium, which writes slightly richer explanations but can be slower."
+                         : "Starts with Gemini Helium, the highest quality. If it's slow, Lexi moves to the next model after a few seconds.")
+                }
+
+                Section {
                     Link(destination: URL(string: "https://aistudio.google.com/api-keys")!) {
                         Label("Get a free key from Google AI Studio", systemImage: "key.fill")
                     }
@@ -63,7 +72,7 @@ struct AISettingsView: View {
 
                 Section("How Lexi uses Gemini") {
                     Text("When you look up a word, Lexi sends the word, its sentence from your book, and dictionary hints to Gemini. Follow-up questions are sent too.")
-                    Text("Lookups start with the best free model (Gemini Helium) and move to the next one each time a free daily limit is reached, about 1,100 lookups a day in total, then on-device AI. Chat uses the Flash-Lite models.")
+                    Text("If a model hits its free limit or is slow, Lexi moves to the next one, then to on-device AI. That's about 1,100 free lookups a day in total. Chat uses the Flash-Lite models.")
                     Text("On Google's free tier, Google may use these requests to improve its products. Nothing else from your library is sent.")
                 }
                 .font(.footnote)

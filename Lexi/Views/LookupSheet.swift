@@ -32,35 +32,46 @@ final class LookupModel {
     var isLoading: Bool { isLoadingEntry || isLoadingInsight }
     var canSave: Bool { !isLoading && !definition.isEmpty }
 
+    private var dictionaryTask: Task<DictionaryEntry?, Never>?
+    private var generation = 0
+
     func load(_ newWord: String? = nil) {
-        task?.cancel()
+        task?.cancel(); dictionaryTask?.cancel()
+        generation += 1
+        let gen = generation
         if let newWord { word = TextContext.clean(newWord) }
         entry = nil; aiDefinition = nil; contextualMeaning = nil; exampleSentence = nil; insightError = nil
         insightSource = nil; insightNote = nil; switchNotice = nil
         isLoadingEntry = true; isLoadingInsight = true
         let word = word, sentence = sentence
-        task = Task {
-            let entry = await DictionaryService.lookup(word)
-            if Task.isCancelled { return }
+
+        // The dictionary and the AI run at the same time; the dictionary text shows as soon as it arrives.
+        let dictionary = Task { await DictionaryService.lookup(word) }
+        dictionaryTask = dictionary
+        Task {
+            let entry = await dictionary.value
+            guard gen == generation else { return }
             self.entry = entry
             isLoadingEntry = false
+        }
+        task = Task {
             do {
-                let result = try await InsightService.stream(word: word, sentence: sentence, senses: entry?.senses ?? []) { draft in
-                    guard !Task.isCancelled else { return }
+                let result = try await InsightService.stream(word: word, sentence: sentence,
+                                                             senses: { await dictionary.value?.senses ?? [] }) { draft in
+                    guard gen == generation else { return }
                     aiDefinition = draft.definition
                     contextualMeaning = draft.contextualMeaning
                     exampleSentence = draft.exampleSentence
                 }
-                if !Task.isCancelled {
+                if gen == generation {
                     insightSource = result.source
                     insightNote = result.note
                     withAnimation(.spring(duration: 0.35)) { switchNotice = result.switchNotice }
                 }
             } catch {
-                if Task.isCancelled { return }
-                insightError = error.localizedDescription
+                if gen == generation, !(error is CancellationError) { insightError = error.localizedDescription }
             }
-            if !Task.isCancelled { isLoadingInsight = false }
+            if gen == generation { isLoadingInsight = false }
         }
     }
 }
@@ -157,9 +168,7 @@ struct LookupSheet: View {
 
     @ViewBuilder private var meaningSection: some View {
         let title = model.entry?.partOfSpeech ?? "Meaning"
-        if model.isLoadingEntry {
-            LoadingRow(text: "Looking up “\(model.word)”…")
-        } else if let ai = model.aiDefinition, !ai.isEmpty {
+        if let ai = model.aiDefinition, !ai.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 InfoCard(title: title, text: ai)
                 if let dictionary = model.entry?.definition {
@@ -175,10 +184,20 @@ struct LookupSheet: View {
                     .padding(.horizontal, 4)
                 }
             }
-        } else if model.isLoadingInsight {
-            LoadingRow(text: "Writing a clear definition…")
         } else if let dictionary = model.entry?.definition {
-            InfoCard(title: title, text: dictionary)
+            // Show the dictionary wording right away while the AI writes a clearer one.
+            VStack(alignment: .leading, spacing: 8) {
+                InfoCard(title: title, text: dictionary)
+                if model.isLoadingInsight {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("Writing a clearer explanation…").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 4)
+                }
+            }
+        } else if model.isLoadingEntry || model.isLoadingInsight {
+            LoadingRow(text: "Looking up “\(model.word)”…")
         } else {
             Text(hasSentence ? "No dictionary entry found. Tap a different word below if the scan picked the wrong one."
                              : "No dictionary entry found. Check the spelling and try again.")

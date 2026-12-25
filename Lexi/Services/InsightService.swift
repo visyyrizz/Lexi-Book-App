@@ -55,16 +55,12 @@ enum ModelTracker {
         let previous = current
         UserDefaults.standard.set(id, forKey: key)
         guard let previous, previous != id else { return nil }
-        let name = displayName(id)
         if id == onDevice {
             return "Switched to on-device AI. \(onDeviceReason ?? "")".trimmingCharacters(in: .whitespaces)
         }
-        if previous == onDevice { return "Switched back to \(name)." }
-        let order = GeminiService.lookupModels.map(\.id)
-        let wentDown = (order.firstIndex(of: id) ?? 0) > (order.firstIndex(of: previous) ?? 0)
-        return wentDown
-            ? "Switched to \(name). \(displayName(previous)) reached its free daily limit."
-            : "Switched back to \(name). Free limits have reset."
+        if previous == onDevice { return "Switched back to \(displayName(id))." }
+        let why = GeminiService.Quota.reason(previous).map { " \(displayName(previous)) \($0.phrase)." } ?? ""
+        return "Switched to \(displayName(id)).\(why)"
     }
 
     static var resetTime: String {
@@ -85,27 +81,26 @@ enum InsightService {
         Explain like a friendly, knowledgeable teacher: clear everyday words, no jargon, no circular definitions. \
         Choose the sense that fits the reader's sentence, including modern or specialised senses \
         (for example legal, medical, academic or business meanings). \
-        The dictionary senses are only hints: they may be incomplete or outdated, so rely on your own knowledge when they don't fit.
+        If dictionary hints are given, they may be incomplete or outdated, so rely on your own knowledge when they don't fit.
         """
 
     static func prompt(word: String, sentence: String, senses: [String]) -> String {
-        let senseText = senses.isEmpty ? "(none available)" : senses.map { "- \($0)" }.joined(separator: "\n")
+        let hints = senses.isEmpty ? "" : "\nDictionary hints:\n" + senses.map { "- \($0)" }.joined(separator: "\n")
         return """
             Word: \(word)
-            Sentence from the book: \(sentence.isEmpty ? "(none given; explain the most common meaning)" : sentence)
-            Dictionary senses (hints):
-            \(senseText)
+            Sentence from the book: \(sentence.isEmpty ? "(none given; explain the most common meaning)" : sentence)\(hints)
             """
     }
 
     @MainActor
-    static func stream(word: String, sentence: String, senses: [String],
+    static func stream(word: String, sentence: String, senses: () async -> [String],
                        onUpdate: (InsightDraft) -> Void) async throws -> InsightResult {
         var note: String?
         var notice: String?
         if let key = GeminiKey.current {
             do {
-                let model = try await streamGemini(key: key, word: word, sentence: sentence, senses: senses, onUpdate: onUpdate)
+                // Gemini starts right away; it doesn't wait for the dictionary.
+                let model = try await streamGemini(key: key, word: word, sentence: sentence, onUpdate: onUpdate)
                 return InsightResult(source: .gemini(model: model), switchNotice: ModelTracker.record(model))
             } catch is CancellationError {
                 throw CancellationError()
@@ -114,13 +109,15 @@ enum InsightService {
                 let reason = gemini?.isInvalidKey == true ? "Your Gemini key isn't valid."
                     : gemini?.isDailyLimit == true ? "Gemini's free limits are used up until \(ModelTracker.resetTime)."
                     : gemini?.isRateLimited == true ? "Too many Gemini requests this minute."
+                    : gemini?.isTooSlow == true ? "Gemini was too slow."
+                    : gemini?.isServerError == true ? "Gemini is having problems."
                     : "Couldn't reach Gemini."
                 note = "\(reason) On-device AI was used."
                 notice = ModelTracker.record(ModelTracker.onDevice, onDeviceReason: reason)
                 onUpdate(InsightDraft())
             }
         }
-        try await streamOnDevice(word: word, sentence: sentence, senses: senses, onUpdate: onUpdate)
+        try await streamOnDevice(word: word, sentence: sentence, senses: await senses(), onUpdate: onUpdate)
         return InsightResult(source: .onDevice, note: notice == nil ? note : nil, switchNotice: notice)
     }
 
@@ -140,12 +137,12 @@ enum InsightService {
     ]
 
     @MainActor
-    private static func streamGemini(key: String, word: String, sentence: String, senses: [String],
+    private static func streamGemini(key: String, word: String, sentence: String,
                                      onUpdate: (InsightDraft) -> Void) async throws -> String {
         try await GeminiService.streamWithFallback(
             apiKey: key, models: GeminiService.lookupModels,
-            input: prompt(word: word, sentence: sentence, senses: senses),
-            system: guidance, schema: schema) { json in
+            input: prompt(word: word, sentence: sentence, senses: []),
+            system: guidance, schema: schema, timeout: 6) { json in
             onUpdate(InsightDraft(definition: PartialJSON.string("definition", in: json),
                                   contextualMeaning: PartialJSON.string("contextual_meaning", in: json),
                                   exampleSentence: PartialJSON.string("example_sentence", in: json)))

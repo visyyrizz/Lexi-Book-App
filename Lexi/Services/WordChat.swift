@@ -60,7 +60,7 @@ final class WordChat {
                 if let geminiKey {
                     previousID = try await GeminiService.streamWithFallback(
                         apiKey: geminiKey, models: GeminiService.chatModels, input: question, system: instructions,
-                        previousID: previousID, store: true, thinking: "low") { [weak self] text in
+                        previousID: previousID, store: true, thinking: "low", timeout: 20) { [weak self] text in
                             self?.messages[replyIndex].text = text
                         }.id
                 } else {
