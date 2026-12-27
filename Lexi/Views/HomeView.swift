@@ -11,6 +11,7 @@ struct HomeView: View {
     @State private var showManualEntry = false
     @State private var exportFile: VocabularyFile?
     @State private var showSettings = false
+    @AppStorage(AutoBackup.bookmarkKey) private var backupBookmark: Data?
 
     private let columns = [GridItem(.adaptive(minimum: 100, maximum: 150), spacing: 18, alignment: .top)]
 
@@ -27,6 +28,25 @@ struct HomeView: View {
                     }
                 } else {
                     ScrollView {
+                        if backupBookmark == nil && lists.contains(where: { !$0.words.isEmpty }) {
+                            Button { showSettings = true } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "exclamationmark.icloud").font(.title3)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text("Your words aren't backed up").font(.subheadline.weight(.semibold))
+                                        Text("Turn on backup so deleting Lexi can't lose them.").font(.caption)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                                }
+                                .foregroundStyle(.orange)
+                                .padding(12)
+                                .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.horizontal, 20)
+                            .padding(.top, 8)
+                        }
                         LazyVGrid(columns: columns, spacing: 24) {
                             ForEach(lists) { list in
                                 NavigationLink(value: list) { BookTile(list: list) }
@@ -47,7 +67,7 @@ struct HomeView: View {
             .navigationDestination(for: BookList.self) { ListDetailView(list: $0) }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {
-                    Button("AI Settings", systemImage: "gearshape") { showSettings = true }
+                    Button("Settings", systemImage: "gearshape") { showSettings = true }
                     Button("Export PDF", systemImage: "square.and.arrow.up") {
                         exportFile = VocabularyFile(books: lists.reversed(), name: VocabularyFile.filename("Lexi Vocabulary"))
                     }

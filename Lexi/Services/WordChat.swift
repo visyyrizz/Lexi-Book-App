@@ -78,7 +78,7 @@ final class WordChat {
 
     private func askOnDevice(_ question: String, replyIndex: Int) async throws {
         guard case .available = SystemLanguageModel.default.availability else {
-            throw InsightService.InsightError(message: "On-device AI isn't available. Add a Gemini key in AI Settings.")
+            throw InsightService.InsightError(message: "On-device AI isn't available. Add a Gemini key in Settings.")
         }
         if session == nil { session = LanguageModelSession(instructions: instructions) }
         for try await snapshot in session!.streamResponse(to: question) {

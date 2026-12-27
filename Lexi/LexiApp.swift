@@ -14,6 +14,8 @@ struct LexiApp: App {
 
 struct RootView: View {
     @Query private var words: [SavedWord]
+    @Environment(\.modelContext) private var context
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         TabView {
@@ -24,6 +26,10 @@ struct RootView: View {
                 RevisionView()
             }
             .badge(words.filter(\.isDue).count)
+        }
+        .task { AutoBackup.runIfDue(context) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { AutoBackup.runIfDue(context) }
         }
     }
 }

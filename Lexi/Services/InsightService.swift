@@ -160,11 +160,11 @@ enum InsightService {
         case .unavailable(let reason):
             switch reason {
             case .appleIntelligenceNotEnabled:
-                throw InsightError(message: "Turn on Apple Intelligence, or add a Gemini key in AI Settings, for clearer explanations.")
+                throw InsightError(message: "Turn on Apple Intelligence, or add a Gemini key in Settings, for clearer explanations.")
             case .modelNotReady:
                 throw InsightError(message: "The on-device model is still downloading. Try again soon.")
             default:
-                throw InsightError(message: "On-device AI isn't available. Add a Gemini key in AI Settings.")
+                throw InsightError(message: "On-device AI isn't available. Add a Gemini key in Settings.")
             }
         }
         let session = LanguageModelSession(instructions: guidance)

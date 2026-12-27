@@ -184,7 +184,7 @@ enum GeminiService {
         let invalidKey = message.localizedCaseInsensitiveContains("API key")
             && (status == 400 || status == 401 || status == 403)
         if invalidKey {
-            return GeminiError(message: "Your Gemini API key isn't valid. Check it in AI Settings.", isInvalidKey: true)
+            return GeminiError(message: "Your Gemini API key isn't valid. Check it in Settings.", isInvalidKey: true)
         }
         if status == 404 || message.localizedCaseInsensitiveContains("not found")
             || message.localizedCaseInsensitiveContains("is not supported") {

@@ -12,6 +12,21 @@ struct AISettingsView: View {
         NavigationStack {
             Form {
                 Section {
+                    NavigationLink {
+                        BackupView()
+                    } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Backup & Restore")
+                                Text(backupSummary).font(.caption).foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: "externaldrive.badge.icloud").foregroundStyle(.orange)
+                        }
+                    }
+                }
+
+                Section("AI") {
                     HStack(spacing: 12) {
                         Image(systemName: hasKey ? "sparkles" : "iphone")
                             .font(.title3).foregroundStyle(.orange)
@@ -88,12 +103,18 @@ struct AISettingsView: View {
                     }
                 }
             }
-            .navigationTitle("AI Settings")
+            .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
+    }
+
+    private var backupSummary: String {
+        guard AutoBackup.isConfigured else { return "Off. Set it up so a reinstall can't lose your words." }
+        guard let last = AutoBackup.lastBackup else { return "On · \(AutoBackup.folderName ?? "")" }
+        return "Last backup \(last.formatted(.relative(presentation: .named)))"
     }
 
     private func saveKey() async {
